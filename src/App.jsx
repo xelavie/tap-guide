@@ -150,6 +150,39 @@ function CameraScreen({ lang, setLang, onCapture, aiOn, onSettings, toast }) {
   const [status, setStatus] = useState('pending'); // pending | live | off
   const [flash, setFlash] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Zoom: the camera's own (optical/sensor) zoom when the phone exposes it, otherwise a digital crop.
+  const track = useRef(null);
+  const [zcap, setZcap] = useState({ min: 1, max: 3, hw: false });
+  const [zoom, setZoomState] = useState(1);
+  const [pinching, setPinching] = useState(false);
+  const zoomRef = useRef(1);
+  const pendingHw = useRef(null);
+  const setZoom = (z) => {
+    const v = Math.round(Math.max(zcap.min, Math.min(zcap.max, z)) * 10) / 10;
+    zoomRef.current = v; setZoomState(v);
+    if (zcap.hw && track.current) {
+      // Coalesce rapid pinch updates into one constraint change per frame
+      if (pendingHw.current == null) requestAnimationFrame(() => {
+        const zz = pendingHw.current; pendingHw.current = null;
+        track.current && track.current.applyConstraints({ advanced: [{ zoom: zz }] }).catch(() => {});
+      });
+      pendingHw.current = v;
+    }
+  };
+  const pinch = useRef(null);
+  const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  const onTouchStart = (e) => {
+    if (status !== 'live' || e.touches.length !== 2) return;
+    pinch.current = { d: dist(e.touches), z: zoomRef.current }; setPinching(true);
+  };
+  const onTouchMove = (e) => {
+    if (!pinch.current || e.touches.length !== 2) return;
+    e.preventDefault();
+    setZoom(pinch.current.z * dist(e.touches) / pinch.current.d);
+  };
+  const onTouchEnd = (e) => { if (e.touches.length < 2 && pinch.current) { pinch.current = null; setTimeout(() => setPinching(false), 600); } };
+  const presets = [zcap.min < 0.95 ? Math.max(0.5, zcap.min) : null, 1, 2, zcap.max >= 3 ? 3 : null].filter(Boolean);
+  const nearest = presets.reduce((a, p) => (Math.abs(p - zoom) < Math.abs(a - zoom) ? p : a), presets[0]);
 
   useEffect(() => {
     let stream; let cancelled = false;
@@ -159,6 +192,11 @@ function CameraScreen({ lang, setLang, onCapture, aiOn, onSettings, toast }) {
         if (cancelled) { s.getTracks().forEach(t => t.stop()); return; }
         stream = s;
         if (vid.current) { vid.current.srcObject = s; vid.current.play().catch(() => {}); }
+        const t = s.getVideoTracks()[0]; track.current = t;
+        const caps = t && t.getCapabilities ? t.getCapabilities() : {};
+        if (caps.zoom && caps.zoom.max > 1) {
+          setZcap({ min: Math.max(0.5, caps.zoom.min || 1), max: Math.min(10, caps.zoom.max), hw: true });
+        }
         setStatus('live');
       })
       .catch(() => setStatus('off'));
@@ -169,8 +207,12 @@ function CameraScreen({ lang, setLang, onCapture, aiOn, onSettings, toast }) {
   const shoot = () => {
     if (status !== 'live') { openAlbum(); return; }
     const v = vid.current; const c = document.createElement('canvas');
-    c.width = v.videoWidth; c.height = v.videoHeight;
-    c.getContext('2d').drawImage(v, 0, 0);
+    const vw = v.videoWidth, vh = v.videoHeight;
+    // Digital zoom: keep only the centre the user saw enlarged
+    const z = zcap.hw ? 1 : zoomRef.current;
+    const sw = Math.round(vw / z), sh = Math.round(vh / z);
+    c.width = sw; c.height = sh;
+    c.getContext('2d').drawImage(v, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, sw, sh);
     setFlash(true); setTimeout(() => setFlash(false), 180);
     onCapture(c.toDataURL('image/jpeg', .9), c.width / c.height);
   };
@@ -189,8 +231,9 @@ function CameraScreen({ lang, setLang, onCapture, aiOn, onSettings, toast }) {
 
   return (
     <div className="scr cam" data-screen-label="02 Camera">
-      <div className="cam-view">
-        <video ref={vid} playsInline muted className={status === 'live' ? 'on' : ''} />
+      <div className="cam-view" onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd}>
+        <video ref={vid} playsInline muted className={status === 'live' ? 'on' : ''}
+          style={!zcap.hw && zoom !== 1 ? { transform: `scale(${zoom})` } : undefined} />
         {status !== 'live' && (
           <div className="cam-off">
             <div className="cam-off-bg" style={{ backgroundImage: `url(${HERO.img})` }} />
@@ -206,6 +249,7 @@ function CameraScreen({ lang, setLang, onCapture, aiOn, onSettings, toast }) {
         )}
         <div className="finder"><i /><i /><i /><i /></div>
         {flash && <div className="flash" />}
+        {pinching && <div className="zoom-bubble">{zoom.toFixed(1)}×</div>}
       </div>
 
       <div className="cam-top">
@@ -218,6 +262,19 @@ function CameraScreen({ lang, setLang, onCapture, aiOn, onSettings, toast }) {
       <div className="cam-hint">{T.aim}</div>
 
       <div className="cam-bottom">
+        {status === 'live' && (
+          <div className="zoom-chips" role="group" aria-label={T.zoom}>
+            {presets.map(p => {
+              const on = p === nearest;
+              return (
+                <button key={p} className={on ? 'on' : ''} onClick={() => setZoom(p)} aria-pressed={on}
+                  aria-label={`${T.zoom} ${p}×`}>
+                  {on ? (zoom % 1 ? zoom.toFixed(1) : zoom) + '×' : (p < 1 ? '.5' : p)}
+                </button>
+              );
+            })}
+          </div>
+        )}
         <div className="cam-ctrls">
           <button className="album-btn" onClick={openAlbum} aria-label={T.pickPhoto} disabled={busy}>
             <span className="album-ic"><span className="gal-ic" /></span>

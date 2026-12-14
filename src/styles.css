@@ -501,3 +501,12 @@ pre.set-log{background:#fff;border:1px solid var(--line);border-radius:12px;padd
 .arw-vert.arw-up.flip{transform:translate(-50%,28%)}
 .arw-swap.flip{transform:translate(-50%,95%)}
 .mode-tags.below.far{transform:translate(-50%,84px)}
+
+/* v5: camera zoom */
+.cam-view{touch-action:none}
+.cam-view video{transition:opacity .4s,transform .12s ease-out;transform-origin:center}
+.zoom-chips{display:flex;justify-content:center;gap:8px;margin:0 auto 14px;width:max-content;padding:4px;border-radius:99px;background:rgba(0,0,0,.35);backdrop-filter:blur(8px)}
+.zoom-chips button{min-width:36px;height:36px;padding:0 6px;border-radius:99px;color:#fff;font-size:12.5px;font-weight:800;background:rgba(255,255,255,.12)}
+.zoom-chips button.on{background:#fff;color:var(--ink);min-width:46px;font-size:13px}
+.zoom-bubble{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);padding:8px 16px;border-radius:99px;background:rgba(0,0,0,.55);
+  color:#fff;font-size:20px;font-weight:800;pointer-events:none}
